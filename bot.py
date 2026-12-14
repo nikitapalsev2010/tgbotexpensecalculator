@@ -187,6 +187,13 @@ def get_total_month(db, user_id: int) -> float:
     return row["total"]
 
 
+def delete_all_expenses(db, user_id: int) -> int:
+    """Удаляет все расходы пользователя. Возвращает количество удалённых записей."""
+    cur = db.execute("DELETE FROM expenses WHERE user_id = ?", (user_id,))
+    db.commit()
+    return cur.rowcount
+
+
 # ─── Клавиатуры ───
 def main_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
@@ -291,9 +298,22 @@ def history_kb(expenses: list[sqlite3.Row], page: int = 0, per_page: int = 10) -
     if nav:
         buttons.append(nav)
 
+    # Кнопка удаления всей истории
+    buttons.append([InlineKeyboardButton(text="🗑 Удалить всю историю", callback_data="delete_history_confirm")])
     buttons.append([InlineKeyboardButton(text="🔙 В меню", callback_data="main_menu")])
 
     return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def delete_history_confirm_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="✅ Да, удалить всё", callback_data="delete_history_yes"),
+                InlineKeyboardButton(text="❌ Отмена", callback_data="history"),
+            ],
+        ]
+    )
 
 
 def stats_kb(stats: list[sqlite3.Row], period: str) -> InlineKeyboardMarkup:
@@ -607,6 +627,27 @@ async def cb_hist_page(callback: types.CallbackQuery):
     with closing(get_db()) as db:
         exps = get_expenses(db, callback.from_user.id, limit=50)
     await callback.message.edit_reply_markup(reply_markup=history_kb(exps, page))
+
+
+# ─── Удаление истории ───
+@router.callback_query(F.data == "delete_history_confirm")
+async def cb_delete_history_confirm(callback: types.CallbackQuery):
+    await callback.message.edit_text(
+        "⚠️ <b>Внимание!</b> Это удалит <b>всю</b> историю расходов без возможности восстановления.\n\n"
+        "Ты уверен?",
+        reply_markup=delete_history_confirm_kb(),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == "delete_history_yes")
+async def cb_delete_history_yes(callback: types.CallbackQuery):
+    with closing(get_db()) as db:
+        deleted = delete_all_expenses(db, callback.from_user.id)
+    await callback.message.edit_text(
+        f"✅ История удалена. Удалено записей: {deleted}",
+        reply_markup=main_kb(),
+    )
 
 
 # ─── Статистика ───
